@@ -20,7 +20,8 @@
  * uma notificação local, uma vez por tarefa. A soneca apenas adia a hora da
  * tarefa — simples, previsível e igual nos dois sistemas.
  */
-import type { Task } from './types';
+import type { DevicePerson, Task } from './types';
+import { isTaskForDevice } from './types';
 import { todayStr } from './dates';
 
 export type NotificationPermission = 'default' | 'granted' | 'denied';
@@ -68,13 +69,16 @@ export function notifyTask(task: Task): void {
 }
 
 /** Tarefas que devem avisar agora: com lembrete, não feitas, de hoje, com
- *  hora marcada, dentro da janela de antecedência. */
-export function dueTasks(tasks: Task[], leadMinutes: number): Task[] {
+ *  hora marcada, dentro da janela de antecedência — e só as deste aparelho:
+ *  tarefas "nós dois" ou da pessoa dona deste aparelho. A tarefa da outra
+ *  pessoa não apita aqui (o push dela chega no aparelho dela). */
+export function dueTasks(tasks: Task[], leadMinutes: number, devicePerson: DevicePerson): Task[] {
   const now = new Date();
   const today = todayStr();
   const nowMin = now.getHours() * 60 + now.getMinutes();
   return tasks.filter((t) => {
     if (!t.remind || t.done || t.date !== today || t.minuteOfDay < 0) return false;
+    if (!isTaskForDevice(t.owner, devicePerson)) return false;
     const diff = t.minuteOfDay - nowMin;
     return diff <= leadMinutes && diff >= -120;
   });
