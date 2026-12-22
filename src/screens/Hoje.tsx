@@ -1,18 +1,24 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import { addDaysStr, fmtDateLong, fmtTime, todayStr } from '../lib/dates';
 import { last7Days } from '../lib/stats';
 import { downloadIcs, googleCalendarUrl } from '../lib/calendar';
 import { Card, ProgressRing, TaskRow } from '../components/ui';
-import type { Task } from '../lib/types';
+import type { Owner, Task } from '../lib/types';
 
 export function HojeScreen({ onEdit, onNew }: { onEdit: (t: Task) => void; onNew: () => void }) {
   const store = useStore();
   const today = todayStr();
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
+  // Separar tarefas por pessoa: "todos" mostra tudo; os demais filtram
+  // pelo dono da tarefa ('eu' = nameA, 'ela' = nameB, 'nos' = nós dois).
+  const [personFilter, setPersonFilter] = useState<'todos' | Owner>('todos');
 
-  const tasks = useMemo(() => store.data.tasks.filter((t) => !t.deletedAt), [store.data.tasks]);
+  const tasks = useMemo(
+    () => store.data.tasks.filter((t) => !t.deletedAt && (personFilter === 'todos' || t.owner === personFilter)),
+    [store.data.tasks, personFilter],
+  );
 
   // Vencidas: de hoje (hora já passou) ou de até 7 dias atrás, não feitas.
   // Ficam no topo, em destaque, até confirmar — é a cobrança do lado do app,
@@ -59,6 +65,18 @@ export function HojeScreen({ onEdit, onNew }: { onEdit: (t: Task) => void; onNew
             </div>
           </div>
           <ProgressRing done={doneToday} total={todayTasks.length} />
+        </div>
+        <div className="chips" style={{ marginTop: 12 }}>
+          {([
+            ['todos', 'Todos'],
+            ['eu', store.settings.nameA],
+            ['ela', store.settings.nameB],
+            ['nos', 'Nós dois'],
+          ] as Array<['todos' | Owner, string]>).map(([value, label]) => (
+            <button key={value} type="button" className={`chip${personFilter === value ? ' on' : ''}`} onClick={() => setPersonFilter(value)}>
+              {label}
+            </button>
+          ))}
         </div>
       </Card>
 
