@@ -109,6 +109,12 @@ create table if not exists push_subscriptions (
   endpoint text not null unique,
   p256dh text not null,
   auth text not null,
+  -- De quem é o aparelho dono desta inscrição: 'a' = primeira pessoa
+  -- (nameA, "eu"), 'b' = segunda pessoa (nameB, "ela"). Os dois aparelhos
+  -- usam o mesmo login (mesmo user_id), então é esta coluna que diz para
+  -- quem o push toca — a função `remind` filtra por ela conforme o dono
+  -- da tarefa ('eu' → 'a', 'ela' → 'b', 'nos' → as duas).
+  person text not null default 'a' check (person in ('a', 'b')),
   user_agent text not null default '',
   created_at timestamptz not null default now()
 );
@@ -117,6 +123,7 @@ create index if not exists idx_tasks_household_date on tasks (household_id, date
 create index if not exists idx_tasks_due on tasks (date, done, remind) where deleted_at is null;
 create index if not exists idx_push_user on push_subscriptions (user_id);
 create index if not exists idx_push_household on push_subscriptions (household_id);
+create index if not exists idx_push_person on push_subscriptions (household_id, person);
 
 -- ============================================================
 -- Segurança (RLS): só quem é membro da casa vê/escreve nas linhas dela.
@@ -139,8 +146,43 @@ create policy "membros criam casa" on households
 
 create policy "membros veem membros da casa" on household_members
   for select using (user_id = auth.uid() or exists (select 1 from household_members m where m.household_id = household_members.household_id and m.user_id = auth.uid()));
+-- Entrar na casa: só o próprio usuário, e só quando a casa ainda não tem
+-- ninguém (primeiro login, que cria a casa e vira owner) ou quando quem
+-- insere já é membro da casa (convite feito por um membro). Sem isto,
+-- qualquer conta logada poderia se colocar em qualquer casa sabendo o
+-- household_id — as travas das outras tabelas não adiantariam.
+--
+-- Por que as funções SECURITY DEFINER: um `NOT EXISTS (select ... from
+-- household_members)` direto na policy seria avaliado com o RLS ligado, e
+-- o RLS esconderia os membros existentes de quem não é da casa — o
+-- atacante veria a casa "vazia" e o teste deixaria passar. As funções
+-- abaixo passam por cima do RLS e enxergam os membros de verdade.
+create or replace function public.household_has_members(p_household_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.household_members where household_id = p_household_id);
+$$;
+
+create or replace function public.is_household_member(p_household_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.household_members where household_id = p_household_id and user_id = auth.uid());
+$$;
+
+drop policy if exists "usuario entra na casa" on household_members;
 create policy "usuario entra na casa" on household_members
-  for insert with check (user_id = auth.uid());
+  for insert with check (
+    (user_id = auth.uid() AND NOT public.household_has_members(household_id))
+    OR public.is_household_member(household_id)
+  );
 
 create policy "membros da casa veem tarefas" on tasks
   for select using (exists (select 1 from household_members m where m.household_id = tasks.household_id and m.user_id = auth.uid()));
