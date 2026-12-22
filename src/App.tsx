@@ -59,12 +59,12 @@ function Shell() {
   useEffect(() => {
     if (!store.loaded) return;
     const check = () => {
-      for (const t of dueTasks(store.data.tasks, store.settings.leadMinutes)) notifyTask(t);
+      for (const t of dueTasks(store.data.tasks, store.settings.leadMinutes, store.settings.devicePerson)) notifyTask(t);
     };
     check();
     const id = window.setInterval(check, 30_000);
     return () => window.clearInterval(id);
-  }, [store.loaded, store.data.tasks, store.settings.leadMinutes]);
+  }, [store.loaded, store.data.tasks, store.settings.leadMinutes, store.settings.devicePerson]);
 
   function openNew(date?: string) {
     setEditing(null);
