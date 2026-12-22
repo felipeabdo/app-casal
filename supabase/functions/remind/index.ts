@@ -11,7 +11,9 @@
  * 1. Busca tarefas de hoje com remind=true, done=false, não apagadas, cuja
  *    hora já passou, e cujo último push de cobrança foi há 10+ min (ou nunca).
  * 2. Para cada uma, busca as inscrições de push dos membros da casa
- *    (tabela push_subscriptions) e envia a notificação via Web Push.
+ *    (tabela push_subscriptions) filtrando pela pessoa dona da tarefa
+ *    ('eu' → só aparelhos da primeira pessoa, 'ela' → só da segunda,
+ *    'nos' → todos) e envia a notificação via Web Push.
  * 3. Atualiza last_nag_at / nag_count. À meia-noite o ciclo acaba sozinho
  *    porque só tarefas de hoje são consideradas.
  * 4. Inscrições inválidas/expiradas (410/404 do push service) são removidas.
@@ -44,17 +46,18 @@ Deno.serve(async (req: Request) => {
     const sb = createClient(supabaseUrl, serviceKey);
 
     const now = new Date();
-    const today = now.toISOString().slice(0, 10);
-    const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
+    // O casal está em America/Sao_Paulo (UTC-3 o ano todo, sem horário de
+    // verão desde 2019). A comparação de hora usa o horário de Brasília,
+    // não UTC: subtrai 3 h e lê dia/hora em UTC do instante deslocado.
+    const spNow = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+    const today = spNow.toISOString().slice(0, 10);
+    const nowMin = spNow.getUTCHours() * 60 + spNow.getUTCMinutes();
     const nagBefore = new Date(now.getTime() - NAG_INTERVAL_MIN * 60_000).toISOString();
 
     // Tarefas vencidas de hoje, ainda não confirmadas, sem cobrança recente.
-    // (A comparação de hora usa UTC; para casais num só fuso, o erro é
-    // aceitável e a cobrança do app aberto cobre o resto. Ajuste o fuso
-    // aqui se a casa estiver em outro fuso que não UTC-3.)
     const { data: tasks, error } = await sb
       .from('tasks')
-      .select('id, household_id, title, minute_of_day, important, location, last_nag_at, nag_count')
+      .select('id, household_id, title, minute_of_day, important, location, owner_label, last_nag_at, nag_count')
       .eq('date', today)
       .eq('done', false)
       .eq('remind', true)
@@ -70,10 +73,19 @@ Deno.serve(async (req: Request) => {
       return at <= nowMin;
     });
     for (const task of due) {
-      const { data: subs } = await sb
+      // Push por pessoa: a tarefa toca só para quem ela é. Os dois
+      // aparelhos usam o mesmo login, então o dono vem do owner_label
+      // ('eu' = primeira pessoa, 'ela' = segunda) e a inscrição traz a
+      // pessoa do aparelho (coluna person). 'nos' — ou qualquer valor
+      // inesperado — vai para todas as inscrições da casa.
+      let subsQuery = sb
         .from('push_subscriptions')
         .select('endpoint, p256dh, auth')
         .eq('household_id', task.household_id as string);
+      const ownerLabel = task.owner_label as string;
+      if (ownerLabel === 'eu') subsQuery = subsQuery.eq('person', 'a');
+      else if (ownerLabel === 'ela') subsQuery = subsQuery.eq('person', 'b');
+      const { data: subs } = await subsQuery;
       if (!subs || subs.length === 0) {
         skipped += 1;
         continue;
