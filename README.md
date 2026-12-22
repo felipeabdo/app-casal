@@ -52,6 +52,8 @@ Sem qualquer um dos três, o push não chega no iPhone. No Android funciona bem,
 
 Para ligar: gere as chaves VAPID (`npx web-push generate-vapid-keys`), coloque a pública em `VITE_VAPID_PUBLIC_KEY` no deploy, configure o projeto Supabase (abaixo) e ative em Ajustes → Push → “Ativar push neste aparelho”. A inscrição do aparelho é guardada na tabela `push_subscriptions`.
 
+**Push por pessoa:** cada tarefa tem dono (Felipe, Jéssica ou nós dois) e cada aparelho declara de quem é em Ajustes → “Este aparelho é de”. O servidor só envia o push para os aparelhos da pessoa dona da tarefa (de “nós dois”, para os dois); o lembrete local com o app aberto segue a mesma regra. Sem marcar de quem é o aparelho, ele conta como da primeira pessoa. Na tela Hoje dá para filtrar as tarefas por pessoa (Todos / Felipe / Jéssica / Nós dois).
+
 ### 3. Cobrança por repetição no servidor
 
 Como não há alarme insistente no iOS, o servidor repete o push: a Edge Function `supabase/functions/remind` roda **a cada 10 minutos**, procura tarefas de hoje com lembrete, não feitas e com a hora já passada, e reenvia o push para os aparelhos da casa até a tarefa ser confirmada ou até o fim do dia. No app, a tarefa vencida fica em destaque no topo de **Hoje** até confirmar, com botões Feito / Soneca / Calendário.
