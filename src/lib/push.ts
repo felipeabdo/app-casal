@@ -15,6 +15,25 @@
  * aberto (ver lib/notifications.ts).
  */
 import { getSupabase, supabaseConfigured } from './supabase';
+import type { DevicePerson } from './types';
+
+/** De quem é este aparelho (Ajustes → "Este aparelho é de"). Lido do
+ *  localStorage, mesma chave que o store usa — com padrão 'a' quando ainda
+ *  não foi escolhido. */
+const SETTINGS_KEY = 'app-casal:settings:v1';
+
+export function readDevicePerson(): DevicePerson {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { devicePerson?: string };
+      if (parsed.devicePerson === 'a' || parsed.devicePerson === 'b') return parsed.devicePerson;
+    }
+  } catch {
+    // padrão abaixo
+  }
+  return 'a';
+}
 
 export type PushState = 'unsupported' | 'not-subscribed' | 'subscribed' | 'denied' | 'no-config';
 
@@ -113,12 +132,25 @@ export async function subscribePush(): Promise<PushSubscribeResult> {
       endpoint: sub.endpoint,
       p256dh: json.keys?.p256dh ?? '',
       auth: json.keys?.auth ?? '',
+      person: readDevicePerson(),
       user_agent: navigator.userAgent.slice(0, 255),
     },
     { onConflict: 'endpoint' },
   );
   if (error) return { ok: false, message: `Inscrição criada, mas não consegui guardá-la no servidor: ${error.message}` };
   return { ok: true, message: 'Push ativado. Os lembretes chegam mesmo com o app fechado.' };
+}
+
+/** Atualiza a pessoa da inscrição de push já existente (quando o usuário
+ *  muda "Este aparelho é de" em Ajustes com o push já ativado). Sem
+ *  inscrição ou sem Supabase, não faz nada. */
+export async function updatePushPerson(person: DevicePerson): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || !supabaseConfigured) return;
+  const reg = await getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return;
+  await sb.from('push_subscriptions').update({ person }).eq('endpoint', sub.endpoint);
 }
 
 export async function unsubscribePush(): Promise<PushSubscribeResult> {
