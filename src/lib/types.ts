@@ -5,6 +5,23 @@
 export type Owner = 'eu' | 'ela' | 'nos';
 export type RepeatRule = '' | 'D' | 'U' | 'W' | 'M'; // '' nunca · D todo dia · U dias úteis · W toda semana · M todo mês
 
+/** Pessoa do casal: 'a' = primeira pessoa (nameA, "eu"), 'b' = segunda
+ *  pessoa (nameB, "ela"). Cada aparelho declara de quem ele é (Ajustes);
+ *  é isso que diz para quem o push toca, porque os dois aparelhos usam o
+ *  mesmo login (mesmo auth.uid) e o user_id não distingue as pessoas. */
+export type DevicePerson = 'a' | 'b';
+
+/** Dono da tarefa → pessoa do casal. 'nos' é das duas. */
+export function ownerPerson(owner: Owner): DevicePerson | 'nos' {
+  return owner === 'nos' ? 'nos' : owner === 'eu' ? 'a' : 'b';
+}
+
+/** A tarefa deve avisar neste aparelho? Sim se for "nós dois" ou da
+ *  pessoa dona deste aparelho. */
+export function isTaskForDevice(owner: Owner, devicePerson: DevicePerson): boolean {
+  return owner === 'nos' || ownerPerson(owner) === devicePerson;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -68,6 +85,7 @@ export interface Settings {
   accent: 'sage' | 'terracotta';
   nameA: string; // "eu" — ex.: Felipe
   nameB: string; // "ela" — ex.: Jéssica
+  devicePerson: DevicePerson; // de quem é este aparelho — decide para quem o push/lembrete toca
   leadMinutes: number; // avisar N minutos antes da hora marcada
   snoozeMinutes: number; // "me dê mais tempo" padrão
   geminiKey: string;
@@ -93,6 +111,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: 'sage',
   nameA: 'Eu',
   nameB: 'Ela',
+  devicePerson: 'a',
   leadMinutes: 10,
   snoozeMinutes: 10,
   geminiKey: '',
