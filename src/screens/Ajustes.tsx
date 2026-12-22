@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../lib/store';
 import { getSupabase, sendMagicLink, signOut, supabaseConfigured } from '../lib/supabase';
-import { getPushState, pushSupported, subscribePush, testNotification, unsubscribePush, vapidPublicKey, type PushState } from '../lib/push';
+import { getPushState, pushSupported, subscribePush, testNotification, unsubscribePush, updatePushPerson, vapidPublicKey, type PushState } from '../lib/push';
 import { notificationPermission, requestNotificationPermission } from '../lib/notifications';
 import { Card, Chip } from '../components/ui';
 
@@ -123,6 +123,12 @@ export function AjustesScreen() {
         <label className="lbl" htmlFor="aj-b">Segunda pessoa (“ela”)</label>
         <input id="aj-b" className="field" value={s.nameB} onChange={(e) => store.saveSettings({ nameB: e.target.value || 'Ela' })} placeholder="Ela" />
         <p className="muted small" style={{ margin: 0 }}>Os nomes aparecem nos selos “de quem é” cada tarefa.</p>
+        <label className="lbl" style={{ display: 'block', marginTop: 12 }}>Este aparelho é de</label>
+        <div className="chips" style={{ margin: '4px 0 0' }}>
+          <Chip label={s.nameA} active={s.devicePerson === 'a'} onClick={() => { store.saveSettings({ devicePerson: 'a' }); void updatePushPerson('a'); }} />
+          <Chip label={s.nameB} active={s.devicePerson === 'b'} onClick={() => { store.saveSettings({ devicePerson: 'b' }); void updatePushPerson('b'); }} />
+        </div>
+        <p className="muted small" style={{ margin: '8px 0 0' }}>Isto decide para quem tocam os lembretes neste aparelho: só as tarefas dessa pessoa e as de “nós dois”. Cada celular marca a sua.</p>
       </Card>
 
       <h2>Lembretes</h2>
@@ -167,6 +173,7 @@ export function AjustesScreen() {
       <Card>
         <p className="sub" style={{ marginTop: 0 }}>
           O push faz o lembrete chegar com o app fechado. Funciona bem no Android; no iPhone, só com os 3 requisitos do cartão acima.
+          Só tocam aqui as tarefas desta pessoa (ver “Este aparelho é de” acima) e as de “nós dois”.
           {pushSupported() ? '' : ' Este navegador não suporta Web Push.'}
           {!vapidPublicKey() ? ' Falta a chave VAPID pública — sem ela não dá para ativar o push (veja o README).' : ''}
         </p>
