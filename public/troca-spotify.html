@@ -60,6 +60,24 @@
   // para copiar na mão, como sempre.
   var HUB_ORIGIN = params.get("hub_origin") || "";
   var HUB_NONCE = params.get("hub_nonce") || "";
+  // Modo automático (auto=1, pedido pelo botão "Conectar ao Spotify"
+  // do hub): depois da troca, o acesso novo (1h) é gravado na tabela
+  // spotify_fresh_access do banco da Nossa Agenda — SÓ o acesso, o
+  // refresh token nunca sai desta aba — e a aba volta ao hub sozinha
+  // pelo mesmo link "Voltar ao hub" de sempre. Sem a tabela (ela
+  // ainda não foi criada no banco), a gravação falha e a página cai
+  // no fluxo manual de sempre (texto + Copiar + Voltar), sem travar.
+  var AUTO = params.get("auto") === "1";
+  var AGENDA_ORIGIN = "https://app-casal-felipeabdos-projects.vercel.app";
+  // Em modo automático a caixa do texto fica escondida até precisar
+  // dela (só aparece se cair no manual): o sucesso volta ao hub
+  // sozinho, sem copiar nada.
+  var rotuloResultado = document.querySelector('label[for="resultado"]');
+  if(AUTO){
+    var out0 = document.getElementById("resultado");
+    if(rotuloResultado) rotuloResultado.style.display = "none";
+    if(out0) out0.style.display = "none";
+  }
   var acked = false;
   window.addEventListener("message", function(e){
     if(!HUB_ORIGIN || e.origin !== HUB_ORIGIN) return;
@@ -74,6 +92,103 @@
       window.opener.postMessage({ type: "hub-spotify-exchange", nonce: HUB_NONCE, payload: payload }, HUB_ORIGIN);
       return true;
     }catch(e){ return false; }
+  }
+  /* Ligação pública do banco (endereço + chave anônima), descoberta
+     na hora a partir do site publicado do Nossa Agenda — o mesmo
+     jeito que o hub faz: nada de endereço nem chave gravado nesta
+     página, fica só em memória. A chave anônima é pública por
+     desenho (só deixa gravar nesta tabela, pelas regras do banco);
+     o token de acesso vai só para o banco, nunca para log nem para
+     outro lugar. O refresh token nunca é enviado aqui. */
+  var supabaseConn = null;
+  function jwtPayload(jwt){
+    try{
+      var part = jwt.split(".")[1] || "";
+      var b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+      while(b64.length % 4) b64 += "=";
+      return JSON.parse(atob(b64));
+    }catch(e){ return null; }
+  }
+  function discoverSupabase(){
+    if(supabaseConn) return Promise.resolve(supabaseConn);
+    return fetch(AGENDA_ORIGIN + "/").then(function(res){
+      if(!res.ok) throw new Error("site " + res.status);
+      return res.text();
+    }).then(function(html){
+      var scripts = [];
+      var re = /<script[^>]+src="([^"]+\.js)"/g, m;
+      while((m = re.exec(html)) && scripts.length < 4){
+        try{ scripts.push(new URL(m[1], AGENDA_ORIGIN).href); }catch(e){}
+      }
+      var chain = Promise.reject(new Error("sem scripts"));
+      scripts.forEach(function(src){
+        chain = chain.catch(function(){
+          return fetch(src).then(function(res){
+            if(!res.ok) throw new Error("js " + res.status);
+            return res.text();
+          }).then(function(js){
+            var jwts = js.match(/eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) || [];
+            for(var i = 0; i < jwts.length; i++){
+              var payload = jwtPayload(jwts[i]);
+              if(!payload || payload.role !== "anon" || typeof payload.ref !== "string") continue;
+              if(js.indexOf("https://" + payload.ref + ".") < 0) continue;
+              var host = js.slice(js.indexOf("https://" + payload.ref + ".")).match(/^https:\/\/[a-z0-9.-]+/i);
+              if(!host) continue;
+              supabaseConn = { endpoint: host[0], anonKey: jwts[i] };
+              return supabaseConn;
+            }
+            throw new Error("sem ligação");
+          });
+        });
+      });
+      return chain;
+    });
+  }
+  /* Grava SÓ o acesso novo (1h) na tabela spotify_fresh_access,
+     linha única id=1, marcada com o código desta abertura (nonce)
+     para o hub saber que é o acesso que ele pediu. Upsert: cria se
+     não existe, atualiza se já existe. */
+  function saveFreshAccess(accessToken, expiresIn){
+    var now = Date.now();
+    var expiresAt = new Date(now + Number(expiresIn || 3600) * 1000).toISOString();
+    return discoverSupabase().then(function(conn){
+      var controller = null, timer = null;
+      try{
+        if(window.AbortController){
+          controller = new AbortController();
+          timer = setTimeout(function(){ try{ controller.abort(); }catch(e){} }, 12000);
+        }
+      }catch(e){}
+      return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access?on_conflict=id", {
+        method: "POST",
+        headers: {
+          apikey: conn.anonKey,
+          Authorization: "Bearer " + conn.anonKey,
+          "Content-Type": "application/json",
+          Prefer: "resolution=merge-duplicates,return=minimal"
+        },
+        body: JSON.stringify({
+          id: 1,
+          access_token: accessToken,
+          nonce: HUB_NONCE,
+          expires_at: expiresAt,
+          updated_at: new Date(now).toISOString()
+        }),
+        signal: controller ? controller.signal : undefined
+      }).then(function(res){
+        if(timer) clearTimeout(timer);
+        if(res.ok) return true;
+        return res.text().then(function(text){
+          var err = new Error("banco " + res.status);
+          err.status = res.status;
+          err.detail = text || "";
+          throw err;
+        });
+      }).catch(function(err){
+        if(timer) clearTimeout(timer);
+        throw err;
+      });
+    });
   }
   var statusEl = document.getElementById("status");
   var formBox = document.getElementById("formulario");
@@ -93,6 +208,9 @@
     copyBtn.style.display = "";
     retryBtn.style.display = "none";
     formBox.style.display = "none";
+    // No manual (ou na queda do automático) a caixa volta a aparecer.
+    if(rotuloResultado) rotuloResultado.style.display = "";
+    out.style.display = "";
     var v = document.getElementById("voltar");
     if(v) v.style.display = window.opener ? "none" : "block";
     try{ out.focus(); out.select(); }catch(e){}
@@ -128,6 +246,35 @@
       var text = r.text || "";
       var payload = text;
       try{ payload = JSON.parse(text); text = JSON.stringify(payload, null, 2); }catch(e){}
+      if(r.status >= 200 && r.status < 300 && AUTO){
+        // Modo automático: grava só o acesso novo no banco e volta
+        // ao hub sozinho, sem copiar nada. O postMessage fica fora
+        // daqui: no tablet não há opener, e o banco é o canal.
+        var fresh = (payload && typeof payload === "object") ? payload : {};
+        if(!fresh.access_token){
+          show(text, "A troca foi feita, mas não veio acesso novo do Spotify. Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar.");
+          return;
+        }
+        statusEl.textContent = "Troca feita — guardando o acesso novo para o hub…";
+        saveFreshAccess(fresh.access_token, fresh.expires_in).then(function(){
+          statusEl.textContent = "Conectado! Voltando ao hub…";
+          var voltar = document.getElementById("voltar");
+          if(voltar) voltar.style.display = "block";
+          setTimeout(function(){
+            var link = document.getElementById("voltar");
+            if(link) location.href = link.href;
+          }, 1200);
+        }, function(err){
+          // Sem a tabela, o banco responde 404 (PGRST205): cai no
+          // manual com a explicação do que falta, sem travar.
+          var detail = String((err && err.detail) || "");
+          var missingTable = (err && err.status === 404) || /PGRST205|42P01|does not exist/i.test(detail);
+          show(text, missingTable
+            ? "A troca foi feita, mas o acesso novo não pôde ser guardado sozinho: a tabela dele ainda não existe no banco da Nossa Agenda. Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar — e peça para criar a tabela, para o botão Conectar ao Spotify funcionar sozinho da próxima vez."
+            : "A troca foi feita, mas não consegui guardar o acesso novo para o hub (" + (err && err.message ? err.message : err) + "). Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar.");
+        });
+        return;
+      }
       var sent = sendToHub(payload);
       if(r.status >= 200 && r.status < 300){
         show(text, sent
