@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troca do Spotify — Hub do Tablet</title>
+<style>
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0b1f14;color:#fff;margin:0;padding:24px 18px;line-height:1.5}
+  main{max-width:640px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 8px}
+  #status{font-size:18px}
+  textarea{width:100%;box-sizing:border-box;min-height:180px;border-radius:16px;border:2px solid #1db954;background:#12291b;color:#fff;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+  button{display:block;width:100%;margin:14px 0 0;padding:16px;border:0;border-radius:999px;background:#1db954;color:#063d22;font-size:18px;font-weight:800;cursor:pointer}
+  button.secundario{background:#fff;color:#0b1f14}
+  a.botao{display:none;width:100%;box-sizing:border-box;margin:14px 0 0;padding:16px;border:0;border-radius:999px;background:#fff;color:#0b1f14;font-size:18px;font-weight:800;cursor:pointer;text-align:center;text-decoration:none}
+  .aviso{color:#c9d9c9}
+  ol{padding-left:22px}
+  ol li{margin:6px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>Troca do Spotify</h1>
+  <p id="status" role="status">Fazendo a troca com o Spotify…</p>
+  <div id="formulario" style="display:none">
+    <ol>
+      <li>Toque no botão verde <b>Fazer a troca no Spotify</b>.</li>
+      <li>Esta aba passa a mostrar um texto do Spotify (os tokens, ou um erro). Selecione o texto <b>inteiro</b> (no computador: Ctrl+A e depois Ctrl+C; no tablet: segure no texto, &ldquo;Selecionar tudo&rdquo; e &ldquo;Copiar&rdquo;).</li>
+      <li>Volte para a aba do hub, cole o texto no campo de colar e toque em <b>Entrar</b>.</li>
+    </ol>
+    <form method="post" action="https://accounts.spotify.com/api/token" id="troca-form">
+      <button type="submit" id="enviar">Fazer a troca no Spotify</button>
+    </form>
+    <p class="aviso">Se depois do toque a aba ficar em branco ou sem texto, volte uma página no navegador e toque no botão verde de novo. Não toque em Conectar de novo no hub.</p>
+  </div>
+  <label for="resultado"><b>Texto da troca</b> — copie ele inteiro:</label>
+  <textarea id="resultado" readonly rows="10" placeholder="O texto aparece aqui depois da troca…"></textarea>
+  <button type="button" id="copiar" style="display:none">Copiar o texto</button>
+  <button type="button" id="tentar" class="secundario" style="display:none">Tentar a troca automática de novo</button>
+  <a id="voltar" class="botao" href="https://muse.ai/library/artifacts/hub-do-tablet">Voltar ao hub</a>
+  <p class="aviso">Depois de copiar, volte para a aba do hub, cole o texto no campo de colar e toque em <b>Entrar</b>. Não feche esta aba antes de copiar, e não toque em Conectar de novo no hub.</p>
+</main>
+<script>
+(function(){
+  // Os campos da troca (código + verifier, ou refresh_token) chegam no
+  // fragmento do endereço (#...): fragmento não vai para servidor
+  // nenhum, fica só nesta aba. Esta página tem endereço próprio, fora
+  // do enquadramento do hub, então script e fetch rodam aqui.
+  var params = new URLSearchParams((location.hash || "").replace(/^#/, ""));
+  var FIELDS = {};
+  ["grant_type","code","redirect_uri","client_id","code_verifier","refresh_token"].forEach(function(k){
+    var v = params.get(k);
+    if(v) FIELDS[k] = v;
+  });
+  // Devolução automática: o hub que abriu esta aba manda a origem
+  // dele e um código desta abertura no fragmento. Com a resposta do
+  // Spotify em mãos, esta página manda os tokens de volta só para
+  // aquela origem, na janela que a abriu — sem copiar/colar. Sem
+  // confirmação do hub em alguns segundos, o texto fica na caixa
+  // para copiar na mão, como sempre.
+  var HUB_ORIGIN = params.get("hub_origin") || "";
+  var HUB_NONCE = params.get("hub_nonce") || "";
+  var acked = false;
+  window.addEventListener("message", function(e){
+    if(!HUB_ORIGIN || e.origin !== HUB_ORIGIN) return;
+    if(!e.data || e.data.type !== "hub-spotify-exchange-ack" || e.data.nonce !== HUB_NONCE) return;
+    acked = true;
+    statusEl.textContent = "Pronto! O hub já recebeu o acesso e entrou conectado. Esta aba pode fechar — volte para o hub.";
+    setTimeout(function(){ try{ window.close(); }catch(err){} }, 800);
+  });
+  function sendToHub(payload){
+    if(!HUB_ORIGIN || !HUB_NONCE || !window.opener) return false;
+    try{
+      window.opener.postMessage({ type: "hub-spotify-exchange", nonce: HUB_NONCE, payload: payload }, HUB_ORIGIN);
+      return true;
+    }catch(e){ return false; }
+  }
+  var statusEl = document.getElementById("status");
+  var formBox = document.getElementById("formulario");
+  var form = document.getElementById("troca-form");
+  var out = document.getElementById("resultado");
+  var copyBtn = document.getElementById("copiar");
+  var retryBtn = document.getElementById("tentar");
+  var TIMEOUT_MS = 12000;
+  Object.keys(FIELDS).forEach(function(k){
+    var input = document.createElement("input");
+    input.type = "hidden"; input.name = k; input.value = FIELDS[k];
+    form.insertBefore(input, form.firstChild);
+  });
+  function show(text, msg){
+    out.value = text;
+    statusEl.textContent = msg;
+    copyBtn.style.display = "";
+    retryBtn.style.display = "none";
+    formBox.style.display = "none";
+    var v = document.getElementById("voltar");
+    if(v) v.style.display = window.opener ? "none" : "";
+    try{ out.focus(); out.select(); }catch(e){}
+  }
+  function fail(msg){
+    statusEl.textContent = msg;
+    retryBtn.style.display = "";
+    copyBtn.style.display = "none";
+    formBox.style.display = "";
+  }
+  function exchange(){
+    statusEl.textContent = "Fazendo a troca com o Spotify…";
+    retryBtn.style.display = "none";
+    formBox.style.display = "none";
+    var controller = null;
+    var timer = null;
+    var timedOut = false;
+    try{
+      if(window.AbortController){
+        controller = new AbortController();
+        timer = setTimeout(function(){ timedOut = true; try{ controller.abort(); }catch(e){} }, TIMEOUT_MS);
+      }
+    }catch(e){ controller = null; }
+    fetch("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(FIELDS).toString(),
+      signal: controller ? controller.signal : undefined
+    }).then(function(res){
+      if(timer) clearTimeout(timer);
+      return res.text().then(function(text){ return { status: res.status, text: text }; });
+    }).then(function(r){
+      var text = r.text || "";
+      var payload = text;
+      try{ payload = JSON.parse(text); text = JSON.stringify(payload, null, 2); }catch(e){}
+      var sent = sendToHub(payload);
+      if(r.status >= 200 && r.status < 300){
+        show(text, sent
+          ? "Pronto! Já mandei o acesso de volta para o hub — volte para a aba do hub, ele entra conectado sozinho. Se não entrar, copie o texto inteiro aqui embaixo e cole no campo do hub."
+          : "Pronto! Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar.");
+      }else{
+        show(text || ("Erro " + r.status), sent
+          ? "O Spotify respondeu com erro (" + r.status + ") e já mandei a resposta para o hub: volte para lá, que aparece o que fazer. Se não aparecer, copie o texto inteiro aqui embaixo e cole no campo do hub."
+          : "O Spotify respondeu com erro (" + r.status + "). Copie o texto inteiro aqui embaixo e cole no campo do hub: lá aparece o que fazer.");
+      }
+    }).catch(function(err){
+      if(timer) clearTimeout(timer);
+      if(timedOut){
+        fail("A troca automática demorou mais de 12 segundos e foi interrompida. Toque em Tentar a troca automática de novo, ou use o botão verde do formulário aqui embaixo. Se o Spotify disser que o código já foi usado, volte ao hub e conecte de novo.");
+      }else{
+        fail("Não consegui fazer a troca automática a partir desta aba (" + (err && err.message ? err.message : err) + "). Use o botão verde do formulário aqui embaixo: ele faz a troca nesta aba e mostra o texto para copiar.");
+      }
+    });
+  }
+  copyBtn.onclick = function(){
+    function done(){ copyBtn.textContent = "Texto copiado — agora cole no hub"; }
+    function manual(){
+      try{ out.focus(); out.select(); document.execCommand("copy"); done(); }
+      catch(e){ statusEl.textContent = "Selecione o texto da caixa e copie na mão, depois cole no hub."; }
+    }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(out.value).then(done, manual);
+    }else{ manual(); }
+  };
+  retryBtn.onclick = exchange;
+  if(!FIELDS.grant_type || !FIELDS.client_id){
+    statusEl.textContent = "Esta página abre pelo botão verde do hub, já com a troca pronta. Volte para a aba do hub e toque em Abrir a troca no Spotify.";
+    var v0 = document.getElementById("voltar");
+    if(v0) v0.style.display = "";
+    return;
+  }
+  exchange();
+})();
+</script>
+</body>
+</html>
