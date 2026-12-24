@@ -94,7 +94,7 @@
     retryBtn.style.display = "none";
     formBox.style.display = "none";
     var v = document.getElementById("voltar");
-    if(v) v.style.display = window.opener ? "none" : "";
+    if(v) v.style.display = window.opener ? "none" : "block";
     try{ out.focus(); out.select(); }catch(e){}
   }
   function fail(msg){
@@ -161,7 +161,7 @@
   if(!FIELDS.grant_type || !FIELDS.client_id){
     statusEl.textContent = "Esta página abre pelo botão verde do hub, já com a troca pronta. Volte para a aba do hub e toque em Abrir a troca no Spotify.";
     var v0 = document.getElementById("voltar");
-    if(v0) v0.style.display = "";
+    if(v0) v0.style.display = "block";
     return;
   }
   exchange();
