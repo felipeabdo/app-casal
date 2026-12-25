@@ -149,11 +149,14 @@
   }
   /* Grava SÓ o acesso novo (1h) na tabela spotify_fresh_access,
      linha única id=1, marcada com o código desta abertura (nonce)
-     para o hub saber que é o acesso que ele pediu. Upsert: cria se
-     não existe, atualiza se já existe. */
+     para o hub saber que é o acesso que ele pediu. INSERT simples;
+     se a linha já existe (409), atualiza com PATCH. O upsert
+     on_conflict=id falha com RLS 42501 mesmo com as policies certas;
+     INSERT e PATCH separados funcionam. */
   function saveFreshAccess(accessToken, expiresIn){
     var now = Date.now();
     var expiresAt = new Date(now + Number(expiresIn || 3600) * 1000).toISOString();
+    var updatedAt = new Date(now).toISOString();
     return discoverSupabase().then(function(conn){
       var controller = null, timer = null;
       try{
@@ -162,31 +165,54 @@
           timer = setTimeout(function(){ try{ controller.abort(); }catch(e){} }, 12000);
         }
       }catch(e){}
-      return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access?on_conflict=id", {
-        method: "POST",
-        headers: {
-          apikey: conn.anonKey,
-          Authorization: "Bearer " + conn.anonKey,
-          "Content-Type": "application/json",
-          Prefer: "resolution=merge-duplicates,return=minimal"
-        },
-        body: JSON.stringify({
-          id: 1,
-          access_token: accessToken,
-          nonce: HUB_NONCE,
-          expires_at: expiresAt,
-          updated_at: new Date(now).toISOString()
-        }),
-        signal: controller ? controller.signal : undefined
-      }).then(function(res){
-        if(timer) clearTimeout(timer);
-        if(res.ok) return true;
+      var headers = {
+        apikey: conn.anonKey,
+        Authorization: "Bearer " + conn.anonKey,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal"
+      };
+      var signal = controller ? controller.signal : undefined;
+      function fail(res){
         return res.text().then(function(text){
           var err = new Error("banco " + res.status);
           err.status = res.status;
           err.detail = text || "";
           throw err;
         });
+      }
+      return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access", {
+        method: "POST",
+        headers: headers,
+        body: JSON.stringify({
+          id: 1,
+          access_token: accessToken,
+          nonce: HUB_NONCE,
+          expires_at: expiresAt,
+          updated_at: updatedAt
+        }),
+        signal: signal
+      }).then(function(res){
+        if(res.ok) { if(timer) clearTimeout(timer); return true; }
+        if(res.status === 409){
+          // Linha id=1 já existe: atualiza com PATCH.
+          return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access?id=eq.1", {
+            method: "PATCH",
+            headers: headers,
+            body: JSON.stringify({
+              access_token: accessToken,
+              nonce: HUB_NONCE,
+              expires_at: expiresAt,
+              updated_at: updatedAt
+            }),
+            signal: signal
+          }).then(function(res2){
+            if(timer) clearTimeout(timer);
+            if(res2.ok) return true;
+            return fail(res2);
+          });
+        }
+        if(timer) clearTimeout(timer);
+        return fail(res);
       }).catch(function(err){
         if(timer) clearTimeout(timer);
         throw err;
