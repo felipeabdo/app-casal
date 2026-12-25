@@ -148,11 +148,12 @@
     });
   }
   /* Grava SÓ o acesso novo (1h) na tabela spotify_fresh_access,
-     linha única id=1, marcada com o código desta abertura (nonce)
-     para o hub saber que é o acesso que ele pediu. INSERT simples;
-     se a linha já existe (409), atualiza com PATCH. O upsert
-     on_conflict=id falha com RLS 42501 mesmo com as policies certas;
-     INSERT e PATCH separados funcionam. */
+     uma linha NOVA por troca (id aleatório), marcada com o código
+     desta abertura (nonce) para o hub saber que é o acesso que ele
+     pediu. Só INSERT — o UPDATE pela API não grava nesta tabela
+     (devolve 200 vazio sem mudar a linha), então nada de PATCH nem
+     upsert: cada troca cria sua linha e o hub lê a mais recente.
+     Em colisão raríssima de id (409), tenta de novo com outro id. */
   function saveFreshAccess(accessToken, expiresIn){
     var now = Date.now();
     var expiresAt = new Date(now + Number(expiresIn || 3600) * 1000).toISOString();
@@ -180,40 +181,27 @@
           throw err;
         });
       }
-      return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access", {
-        method: "POST",
-        headers: headers,
-        body: JSON.stringify({
-          id: 1,
-          access_token: accessToken,
-          nonce: HUB_NONCE,
-          expires_at: expiresAt,
-          updated_at: updatedAt
-        }),
-        signal: signal
-      }).then(function(res){
-        if(res.ok) { if(timer) clearTimeout(timer); return true; }
-        if(res.status === 409){
-          // Linha id=1 já existe: atualiza com PATCH.
-          return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access?id=eq.1", {
-            method: "PATCH",
-            headers: headers,
-            body: JSON.stringify({
-              access_token: accessToken,
-              nonce: HUB_NONCE,
-              expires_at: expiresAt,
-              updated_at: updatedAt
-            }),
-            signal: signal
-          }).then(function(res2){
-            if(timer) clearTimeout(timer);
-            if(res2.ok) return true;
-            return fail(res2);
-          });
-        }
-        if(timer) clearTimeout(timer);
-        return fail(res);
-      }).catch(function(err){
+      function tryInsert(attempt){
+        var rowId = Math.floor(Math.random() * 2147483647) + 1;
+        return fetch(conn.endpoint + "/rest/v1/spotify_fresh_access", {
+          method: "POST",
+          headers: headers,
+          body: JSON.stringify({
+            id: rowId,
+            access_token: accessToken,
+            nonce: HUB_NONCE,
+            expires_at: expiresAt,
+            updated_at: updatedAt
+          }),
+          signal: signal
+        }).then(function(res){
+          if(res.ok) { if(timer) clearTimeout(timer); return true; }
+          if(res.status === 409 && attempt < 3) return tryInsert(attempt + 1);
+          if(timer) clearTimeout(timer);
+          return fail(res);
+        });
+      }
+      return tryInsert(0).catch(function(err){
         if(timer) clearTimeout(timer);
         throw err;
       });
