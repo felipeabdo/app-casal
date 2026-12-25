@@ -61,12 +61,15 @@
   var HUB_ORIGIN = params.get("hub_origin") || "";
   var HUB_NONCE = params.get("hub_nonce") || "";
   // Modo automático (auto=1, pedido pelo botão "Conectar ao Spotify"
-  // do hub): depois da troca, o acesso novo (1h) é gravado na tabela
-  // spotify_fresh_access do banco da Nossa Agenda — SÓ o acesso, o
-  // refresh token nunca sai desta aba — e a aba volta ao hub sozinha
-  // pelo mesmo link "Voltar ao hub" de sempre. Sem a tabela (ela
-  // ainda não foi criada no banco), a gravação falha e a página cai
-  // no fluxo manual de sempre (texto + Copiar + Voltar), sem travar.
+  // do hub): depois da troca, o acesso novo (1h) volta ao hub no
+  // fragmento do endereço (#spotify_fresh=...) — fragmento não vai
+  // para servidor nenhum, e o hub adota na hora, sem depender da
+  // gravação no banco (que falhava com 401). A gravação na tabela
+  // spotify_fresh_access continua como reserva: se o fragmento se
+  // perder na volta, a espera do hub lê a tabela. Só o acesso vai
+  // no fragmento; o refresh token nunca sai desta aba nem passa por
+  // URL. Sem acesso novo, a página cai no fluxo manual de sempre
+  // (texto + Copiar + Voltar), sem travar.
   var AUTO = params.get("auto") === "1";
   var AGENDA_ORIGIN = "https://app-casal-felipeabdos-projects.vercel.app";
   // Em modo automático a caixa do texto fica escondida até precisar
@@ -247,32 +250,39 @@
       var payload = text;
       try{ payload = JSON.parse(text); text = JSON.stringify(payload, null, 2); }catch(e){}
       if(r.status >= 200 && r.status < 300 && AUTO){
-        // Modo automático: grava só o acesso novo no banco e volta
-        // ao hub sozinho, sem copiar nada. O postMessage fica fora
-        // daqui: no tablet não há opener, e o banco é o canal.
+        // Modo automático: volta ao hub com o acesso novo no
+        // fragmento — é o canal principal agora. A gravação na tabela
+        // continua como reserva (a espera do hub também lê lá).
         var fresh = (payload && typeof payload === "object") ? payload : {};
         if(!fresh.access_token){
           show(text, "A troca foi feita, mas não veio acesso novo do Spotify. Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar.");
           return;
         }
-        statusEl.textContent = "Troca feita — guardando o acesso novo para o hub…";
+        var backUrl = "https://muse.ai/library/artifacts/hub-do-tablet#spotify_fresh=" + encodeURIComponent(JSON.stringify({
+          access_token: fresh.access_token,
+          expires_in: fresh.expires_in,
+          nonce: HUB_NONCE
+        }));
+        var wentBack = false;
+        function goBack(){
+          if(wentBack) return;
+          wentBack = true;
+          location.href = backUrl;
+        }
+        statusEl.textContent = "Troca feita — voltando ao hub…";
         saveFreshAccess(fresh.access_token, fresh.expires_in).then(function(){
           statusEl.textContent = "Conectado! Voltando ao hub…";
-          var voltar = document.getElementById("voltar");
-          if(voltar) voltar.style.display = "block";
-          setTimeout(function(){
-            var link = document.getElementById("voltar");
-            if(link) location.href = link.href;
-          }, 1200);
+          setTimeout(goBack, 800);
         }, function(err){
-          // Sem a tabela, o banco responde 404 (PGRST205): cai no
-          // manual com a explicação do que falta, sem travar.
+          // A reserva no banco falhou, mas a volta com o fragmento
+          // segue: o detalhe da resposta do banco fica aqui para
+          // diagnóstico (antes só vinha "banco 401", sem o motivo).
           var detail = String((err && err.detail) || "");
-          var missingTable = (err && err.status === 404) || /PGRST205|42P01|does not exist/i.test(detail);
-          show(text, missingTable
-            ? "A troca foi feita, mas o acesso novo não pôde ser guardado sozinho: a tabela dele ainda não existe no banco da Nossa Agenda. Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar — e peça para criar a tabela, para o botão Conectar ao Spotify funcionar sozinho da próxima vez."
-            : "A troca foi feita, mas não consegui guardar o acesso novo para o hub (" + (err && err.message ? err.message : err) + "). Copie o texto inteiro aqui embaixo, volte para a aba do hub, cole no campo e toque em Entrar.");
+          statusEl.textContent = "Troca feita — voltando ao hub… (a reserva no banco falhou: " + (err && err.message ? err.message : err) + (detail ? " — " + detail.slice(0, 300) : "") + ")";
+          setTimeout(goBack, 2000);
         });
+        // Não segura a volta pela reserva: em 3 s volta de qualquer jeito.
+        setTimeout(goBack, 3000);
         return;
       }
       var sent = sendToHub(payload);
